@@ -1,0 +1,83 @@
+# EuroLeague Live Stats
+
+A standalone Python package for retrieving schedules, game scores, and player statistics from the EuroLeague Media Game Center. The package provides read-only access and requires Python 3.9 or later.
+
+## Installation
+
+From the project directory, run:
+
+```sh
+python -m pip install .
+```
+
+## Usage
+
+Get the games in a season and round:
+
+```python
+from euroleague_live_stats import get_games
+
+games = get_games(season="E2026", round=1)
+for game in games:
+    print(game["game_code"], game["home"]["name"], game["away"]["name"])
+```
+
+Get a game's score and player statistics:
+
+```python
+from euroleague_live_stats import get_boxscore
+
+boxscore = get_boxscore(game_code=8, season="E2026")
+game = boxscore["game"]
+print(game["home"]["name"], game["home_score"], "-", game["away_score"], game["away"]["name"])
+for player in boxscore["players"]:
+    if "shorts" in player["name"].casefold():
+        print(player["name"], player["points"], "points,", player["pir"], "PIR")
+```
+
+Expected output:
+
+```text
+Besiktas Fuzul Istanbul 94 - 96 Valencia Basket
+SHORTS, TJ 26 points, 20 PIR
+```
+
+This completed-game example was verified against the EuroLeague Media Game Center. Live-game behavior is covered by automated tests.
+
+Get player statistics and the PIR leader from the same box score:
+
+```python
+from euroleague_live_stats import get_boxscore
+
+result = get_boxscore(game_code=150, season="E2026")
+for player in result["players"]:
+    print(player["name"], player["jersey_number"], player["is_starter"],
+          player["did_play"], player["two_points_made"],
+          player["two_points_attempted"], player["plus_minus"], player["pir"])
+    # The player dictionary also contains the other statistics listed below.
+mvp = result["mvp"]
+if mvp is not None:
+    print("Highest PIR:", mvp["pir"])
+    for leader in mvp["players"]:
+        print(leader["id"], leader["name"], leader["team"])
+else:
+    print("No eligible PIR leader yet")
+```
+
+Each player includes `id`, `name`, `team`, `jersey_number` (text or `None`), `is_starter` (boolean), `did_play`, `minutes`, `points`, `rebounds`, `assists`, and `pir`. Additional numeric fields are `two_points_made`, `two_points_attempted`, `three_points_made`, `three_points_attempted`, `free_throws_made`, `free_throws_attempted`, `offensive_rebounds`, `defensive_rebounds`, `steals`, `turnovers`, `blocks`, `blocks_against`, `personal_fouls`, `fouls_drawn`, and `plus_minus`. Missing numeric values are `None`; zero and negative values are preserved. Players with `Minutes` marked `DNP` have `did_play=False`, `minutes=None`, and `None` for the additional numeric fields.
+
+`mvp` is either `None` or a dictionary such as `{"pir": 28, "players": [{"id": "...", "name": "FOURNIER, EVAN", "team": {...}}]}`. It contains every player tied for the highest PIR across both teams, excluding DNP players and players without PIR. It is `None` before the game or when no player is eligible. In live games it reflects the leader whenever the box score refreshes; after the game it reflects the final result.
+
+## Game states and caching
+
+`get_boxscore()` returns `scheduled`, `live`, or `final` as the game state. A scheduled game has `None` scores and an empty player list. If the state cannot be determined, the package raises `SourceError`. Schedule entries from `get_games()` can also have a `pending` state when a game has started but is not marked as played.
+
+Data is cached in process memory. Live box scores and schedules are cached for up to 30 seconds; completed box scores are cached for 6 hours. A scheduled game's box score and the schedule expire at its start time if that is sooner than 30 seconds.
+
+## Tests
+
+From the project directory, run:
+
+```sh
+python -m unittest discover -s tests
+```
