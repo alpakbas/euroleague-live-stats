@@ -64,15 +64,23 @@ else:
     print("No eligible PIR leader yet")
 ```
 
-Each player includes `id`, `name`, `team`, `jersey_number` (text or `None`), `is_starter` (boolean), `did_play`, `minutes`, `points`, `rebounds`, `assists`, and `pir`. Additional numeric fields are `two_points_made`, `two_points_attempted`, `three_points_made`, `three_points_attempted`, `free_throws_made`, `free_throws_attempted`, `offensive_rebounds`, `defensive_rebounds`, `steals`, `turnovers`, `blocks`, `blocks_against`, `personal_fouls`, `fouls_drawn`, and `plus_minus`. Missing numeric values are `None`; zero and negative values are preserved. Players with `Minutes` marked `DNP` have `did_play=False`, `minutes=None`, and `None` for the additional numeric fields.
+Each player includes `id`, `name`, `team`, `jersey_number` (text or `None`), `is_starter` (boolean), `did_play`, `minutes`, `points`, `rebounds`, `assists`, and `pir`. Additional numeric fields are `two_points_made`, `two_points_attempted`, `three_points_made`, `three_points_attempted`, `free_throws_made`, `free_throws_attempted`, `offensive_rebounds`, `defensive_rebounds`, `steals`, `turnovers`, `blocks`, `blocks_against`, `personal_fouls`, `fouls_drawn`, and `plus_minus`. Missing numeric values are `None`; zero and negative values are preserved. Each player is matched to the home or away team by the team code or name in the box score; if those are missing, the order of the teams in the box score is used. Players with `Minutes` marked `DNP` have `did_play=False`, `minutes=None`, and `None` for the additional numeric fields.
 
 `mvp` is either `None` or a dictionary such as `{"pir": 28, "players": [{"id": "...", "name": "FOURNIER, EVAN", "team": {...}}]}`. It contains every player tied for the highest PIR across both teams, excluding DNP players and players without PIR. It is `None` before the game or when no player is eligible. In live games it reflects the leader whenever the box score refreshes; after the game it reflects the final result.
+
+## Errors
+
+- `SourceError` (a `ConnectionError`): the EuroLeague source could not be reached, returned an HTTP error, or returned invalid data.
+- `GameNotFound` (a `LookupError` and `ValueError`): `get_boxscore()` was given a game code that does not exist in the season.
+- `ValueError`: `season` is not in the `E2026` format, or `round` / `game_code` is not a positive integer.
+
+`get_boxscore()` requires `game_code`; `season` defaults to `E2026`.
 
 ## Game states and caching
 
 `get_boxscore()` returns `scheduled`, `live`, or `final` as the game state. A scheduled game has `None` scores and an empty player list. If the state cannot be determined, the package raises `SourceError`. Schedule entries from `get_games()` can also have a `pending` state when a game has started but is not marked as played.
 
-Only HTTP 429 and 5xx responses pause further requests, for the `Retry-After` time (at most 5 minutes, 30 seconds if not given); other HTTP errors raise `SourceError` for that request only. Data is cached in process memory. Live box scores and schedules are cached for up to 30 seconds; completed box scores are cached for 6 hours. A scheduled game's box score and the schedule expire at its start time if that is sooner than 30 seconds.
+Only HTTP 429 and 5xx responses pause further requests, for the `Retry-After` time (at most 5 minutes, 30 seconds if not given); other HTTP errors raise `SourceError` for that request only. Data is cached in process memory and the cache is safe to use from several threads: simultaneous calls for the same data share one request, and cached data is returned without waiting for requests for other data. Expired entries are removed automatically. Live box scores and schedules are cached for up to 30 seconds; completed box scores are cached for 6 hours. A scheduled game's box score and the schedule expire at its start time if that is sooner than 30 seconds.
 
 ## Tests
 
