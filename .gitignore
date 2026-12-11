@@ -4,3 +4,8 @@ dist/
 *.egg-info/
 __pycache__/
 *.py[cod]
+
+# Local secrets
+API TOKEN.txt
+*.token
+.env
