@@ -13,6 +13,7 @@ from urllib.request import Request, urlopen
 BASE = "https://mediagamecenter.euroleague.net/api/"
 TTL = 30
 INTERVAL = 0.25
+MAX_RETRY_AFTER = 300
 _lock = threading.RLock()
 _cache = {}
 _next_request = 0.0
@@ -36,7 +37,10 @@ def _request(path, params):
             with urlopen(request, timeout=7) as response:
                 return json.load(response)
         except HTTPError as exc:
-            retry = exc.headers.get("Retry-After", "30")
+            if exc.code != 429 and exc.code < 500:
+                # Client errors (e.g. 404 for an unknown game) concern only this request.
+                raise SourceError(f"EuroLeague kaynağı HTTP {exc.code} döndürdü.") from exc
+            retry = (exc.headers.get("Retry-After") if exc.headers else None) or "30"
             try:
                 delay = max(0, int(retry))
             except ValueError:
@@ -44,6 +48,7 @@ def _request(path, params):
                     delay = max(0, (parsedate_to_datetime(retry) - datetime.now(timezone.utc)).total_seconds())
                 except (ValueError, TypeError, OverflowError):
                     delay = 30
+            delay = min(delay, MAX_RETRY_AFTER)
             _blocked_until = time.monotonic() + delay
             raise SourceError(f"EuroLeague kaynağı HTTP {exc.code} döndürdü; {delay:.0f} saniye sonra tekrar deneyin.") from exc
         except (URLError, TimeoutError, OSError, ValueError) as exc:
@@ -78,20 +83,24 @@ def _club(side):
     return {"id": club.get("code"), "name": club.get("name"), "code": club.get("tvCode") or club.get("code")}
 
 
-def _seconds_until_start(date):
+def _parse_date(date):
+    """Parse an ISO date; a value without a time zone is treated as UTC."""
     try:
-        start = datetime.fromisoformat(date.replace("Z", "+00:00"))
-        return (start - datetime.now(timezone.utc)).total_seconds()
+        parsed = datetime.fromisoformat(date.replace("Z", "+00:00"))
     except (ValueError, TypeError, AttributeError):
         return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def _seconds_until_start(date):
+    start = _parse_date(date)
+    return None if start is None else (start - datetime.now(timezone.utc)).total_seconds()
 
 
 def _game(raw):
     date = raw.get("utcDate")
-    try:
-        scheduled = datetime.fromisoformat(date.replace("Z", "+00:00")) > datetime.now(timezone.utc)
-    except (ValueError, TypeError, AttributeError):
-        scheduled = False
+    start = _parse_date(date)
+    scheduled = start is not None and start > datetime.now(timezone.utc)
     return {"game_code": _number(raw.get("gameCode")), "round": _number(raw.get("round")), "date": date,
             "home": _club(raw.get("local")), "away": _club(raw.get("road")),
             "state": "final" if raw.get("played") is True else "scheduled" if scheduled else "pending",
@@ -129,7 +138,7 @@ def get_boxscore(game_code=8, season="E2026"):
     def load():
         game = next((g for g in _games(season) if g["game_code"] == game_code), None)
         if game is None:
-            raise ValueError(f"{season} sezonunda {game_code} kodlu ma? bulunamad?.")
+            raise ValueError(f"{season} sezonunda {game_code} kodlu maç bulunamadı.")
         if game["state"] == "scheduled":
             game["home_score"] = game["away_score"] = None
             return {"game": game, "players": [], "mvp": None}
@@ -144,7 +153,7 @@ def get_boxscore(game_code=8, season="E2026"):
         elif ended or game["state"] == "final":
             game["state"] = "final"
         else:
-            raise SourceError("EuroLeague ma? durumu hen?z belirlenemiyor.")
+            raise SourceError("EuroLeague maç durumu henüz belirlenemiyor.")
         for key, source in (("home_score", "ScoreA"), ("away_score", "ScoreB")):
             score = _number(header.get(source))
             if score is not None:

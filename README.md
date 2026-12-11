@@ -72,12 +72,13 @@ Each player includes `id`, `name`, `team`, `jersey_number` (text or `None`), `is
 
 `get_boxscore()` returns `scheduled`, `live`, or `final` as the game state. A scheduled game has `None` scores and an empty player list. If the state cannot be determined, the package raises `SourceError`. Schedule entries from `get_games()` can also have a `pending` state when a game has started but is not marked as played.
 
-Data is cached in process memory. Live box scores and schedules are cached for up to 30 seconds; completed box scores are cached for 6 hours. A scheduled game's box score and the schedule expire at its start time if that is sooner than 30 seconds.
+Only HTTP 429 and 5xx responses pause further requests, for the `Retry-After` time (at most 5 minutes, 30 seconds if not given); other HTTP errors raise `SourceError` for that request only. Data is cached in process memory. Live box scores and schedules are cached for up to 30 seconds; completed box scores are cached for 6 hours. A scheduled game's box score and the schedule expire at its start time if that is sooner than 30 seconds.
 
 ## Tests
 
-From the project directory, run:
+The package uses a `src/` layout, so install it in editable mode before running the tests. From the project directory, run:
 
 ```sh
+python -m pip install -e .
 python -m unittest discover -s tests
 ```

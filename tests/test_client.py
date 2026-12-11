@@ -1,4 +1,5 @@
-﻿import unittest
+import email.message
+import unittest
 from unittest.mock import patch
 import euroleague_live_stats as c
 
@@ -138,3 +139,56 @@ class ClientTests(unittest.TestCase):
         c._cache.clear()
         with patch.object(c, "urlopen", side_effect=c.URLError("offline")):
             with self.assertRaises(c.SourceError): c.get_games()
+
+
+class FixTests(unittest.TestCase):
+    def setUp(self):
+        c._cache.clear()
+        c._blocked_until = 0
+
+    def http_error(self, code, retry_after=None):
+        headers = email.message.Message()
+        if retry_after is not None:
+            headers["Retry-After"] = retry_after
+        return c.HTTPError(c.BASE, code, "error", headers, None)
+
+    def test_client_error_does_not_block_other_requests(self):
+        with patch.object(c, "urlopen", side_effect=self.http_error(404)):
+            with self.assertRaises(c.SourceError):
+                c._request("bundle", {})
+        self.assertEqual(c._blocked_until, 0)
+        with patch.object(c, "_request", return_value=fixture()):
+            self.assertEqual(len(c.get_games()), 1)
+
+    def test_rate_limit_blocks_and_retry_after_is_capped(self):
+        with patch.object(c.time, "monotonic", return_value=1000.0), patch.object(c.time, "sleep"):
+            with patch.object(c, "urlopen", side_effect=self.http_error(429, "86400")):
+                with self.assertRaises(c.SourceError):
+                    c._request("games", {})
+            self.assertEqual(c._blocked_until, 1000.0 + c.MAX_RETRY_AFTER)
+            with patch.object(c, "urlopen") as opened:
+                with self.assertRaises(c.SourceError):
+                    c._request("games", {})
+                opened.assert_not_called()
+
+    def test_server_error_blocks_with_default_delay(self):
+        with patch.object(c.time, "monotonic", return_value=1000.0), patch.object(c.time, "sleep"):
+            with patch.object(c, "urlopen", side_effect=self.http_error(503)):
+                with self.assertRaises(c.SourceError):
+                    c._request("games", {})
+            self.assertEqual(c._blocked_until, 1030.0)
+
+    def test_date_without_time_zone_is_utc(self):
+        game = c._game({"gameCode": 1, "round": 1, "utcDate": "2999-01-01T18:00:00", "played": False})
+        self.assertEqual(game["state"], "scheduled")
+        self.assertGreater(c._seconds_until_start("2999-01-01T18:00:00"), 0)
+        past = c._game({"gameCode": 1, "round": 1, "utcDate": "2000-01-01T18:00:00", "played": False})
+        self.assertEqual(past["state"], "pending")
+        self.assertIsNone(c._seconds_until_start("not a date"))
+
+    def test_error_messages_are_readable(self):
+        with patch.object(c, "_request", return_value={"data": []}):
+            with self.assertRaises(ValueError) as caught:
+                c.get_boxscore(999)
+        self.assertIn("maç bulunamadı", str(caught.exception))
+        self.assertNotIn("?", str(caught.exception))
